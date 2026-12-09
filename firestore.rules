@@ -5,23 +5,100 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    function isParticipant() {
-      return resource.data.white == request.auth.uid || resource.data.black == request.auth.uid;
-    }
-
     match /artifacts/{appId}/public/data/games/{gameId} {
-      allow read: if isSignedIn();
+      function before(k) {
+        return resource.data.get(k, null);
+      }
+
+      function after(k) {
+        return request.resource.data.get(k, null);
+      }
+
+      function changed(k) {
+        return before(k) != after(k);
+      }
+
+      function isParticipant() {
+        return request.auth.uid == resource.data.white || request.auth.uid == resource.data.black;
+      }
+
+      function myColor() {
+        return request.auth.uid == resource.data.white ? 'w' : 'b';
+      }
+
+      // A move may only be made by the side to move, one ply at a time, in an active game.
+      // (Move legality itself is not checked here; that needs a server-side function.)
+      function moveOk() {
+        return !changed('fen') || (
+          resource.data.status == 'active'
+          && resource.data.turn == myColor()
+          && after('turn') != resource.data.turn
+          && after('history').size() == resource.data.history.size() + 1
+        );
+      }
+
+      // Turn and history only change together with a move.
+      function bookkeepingOk() {
+        return changed('fen') || (!changed('turn') && !changed('history'));
+      }
+
+      // A result is set once, and only by: a game-ending move, the loser resigning,
+      // or accepting the opponent's pending draw offer.
+      function resultOk() {
+        let r = after('result');
+        return !changed('result') || (
+          r != null
+          && resource.data.status == 'active'
+          && after('status') == 'finished'
+          && (
+            changed('fen')
+            || (r.get('winner', null) != null
+              && r.winner != myColor()
+              && r.get('reason', '') == 'Resignation')
+            || (r.get('draw', false) == true
+              && before('drawOffer') != null
+              && resource.data.drawOffer.from != myColor())
+          )
+        );
+      }
+
+      function statusOk() {
+        return !changed('status') || changed('result');
+      }
+
+      // Players can withdraw/clear offers, or offer a draw in their own name.
+      function drawOfferOk() {
+        return !changed('drawOffer')
+          || after('drawOffer') == null
+          || (resource.data.status == 'active' && after('drawOffer').from == myColor());
+      }
+
+      allow get: if isSignedIn();
+      // Games are joined by code; nobody needs to list everyone's games.
+      allow list: if false;
+
       allow create: if isSignedIn()
         && request.resource.data.white == request.auth.uid
-        && request.resource.data.black == null;
+        && request.resource.data.black == null
+        && request.resource.data.status == 'waiting';
 
       allow update: if isSignedIn() && (
+        // Playing: participants in an unfinished game, players fixed.
         (isParticipant()
-          && request.resource.data.white == resource.data.white
-          && request.resource.data.black == resource.data.black)
-        || (resource.data.black == null
-          && request.resource.data.white == resource.data.white
-          && request.resource.data.black == request.auth.uid)
+          && resource.data.status != 'finished'
+          && !changed('white')
+          && !changed('black')
+          && moveOk()
+          && bookkeepingOk()
+          && resultOk()
+          && statusOk()
+          && drawOfferOk())
+        // Joining: take the empty black seat and start the game, nothing else.
+        || (resource.data.status == 'waiting'
+          && resource.data.black == null
+          && after('black') == request.auth.uid
+          && after('status') == 'active'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['black', 'status']))
       );
 
       allow delete: if false;

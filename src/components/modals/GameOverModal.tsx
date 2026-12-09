@@ -20,8 +20,15 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
   let message = '';
 
   if (result.winner) {
-    title = 'Checkmate!';
-    message = result.winner === 'w' ? 'White Wins' : 'Black Wins';
+    const winner = result.winner === 'w' ? 'White' : 'Black';
+    const loser = result.winner === 'w' ? 'Black' : 'White';
+    if (result.reason === 'Resignation') {
+      title = `${loser} Resigned`;
+      message = `${winner} Wins`;
+    } else {
+      title = 'Checkmate!';
+      message = `${winner} Wins`;
+    }
   } else if (result.draw) {
     title = 'Draw';
     message = result.reason || 'Stalemate';

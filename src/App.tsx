@@ -3,20 +3,18 @@ import { HomeView } from './components/views/HomeView';
 import { RulesView } from './components/views/RulesView';
 import { OnlineMenu } from './components/views/OnlineMenu';
 import { Game } from './components/views/Game';
-import { auth, initAuth, onAuthStateChanged, isFirebaseConfigured, type User } from './config/firebase';
+import { auth, initAuth, isFirebaseConfigured } from './config/firebase';
 import type { ViewState, OnlineConfig, BotDifficulty } from './types';
 
 function App() {
   const [view, setView] = useState<ViewState>('home');
   const [onlineConfig, setOnlineConfig] = useState<OnlineConfig | null>(null);
   const [botDifficulty, setBotDifficulty] = useState<BotDifficulty>(1);
-  const [_user, setUser] = useState<User | null>(null);
 
   useEffect(() => {
+    // Sign in anonymously up front so the online menu can create or join games.
     if (isFirebaseConfigured && auth) {
       initAuth().catch(console.error);
-      const unsubscribe = onAuthStateChanged(auth, setUser);
-      return () => unsubscribe();
     }
   }, []);
 

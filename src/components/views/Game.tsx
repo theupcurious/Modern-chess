@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useEffectEvent, useRef } from 'react';
 import { Chess, type Move } from 'chess.js';
 import { ChevronLeft, RotateCcw, Bot, User } from '../icons/Icons';
 import { Piece } from '../pieces/Piece';
@@ -7,7 +7,7 @@ import { GameOverModal } from '../modals/GameOverModal';
 import { ConfirmModal } from '../modals/ConfirmModal';
 import { WaitingModal } from '../modals/WaitingModal';
 import { playMoveSound } from '../../utils/sound';
-import { getBestBotMove } from '../../engine/minimax';
+import { BotClient } from '../../engine/botClient';
 import {
   db,
   APP_ID,
@@ -21,12 +21,19 @@ import type {
   BotDifficulty,
   GameResult,
   DrawOffer,
+  GameData,
   PromotionPending,
   MoveData,
   PieceColor,
   PieceType,
   SquareName,
 } from '../../types';
+
+// Minimum time before the bot's move appears, so instant replies don't feel jarring.
+const MIN_BOT_DELAY_MS = 450;
+
+// Kept outside the component: only ever called from event handlers.
+const now = () => Date.now();
 
 interface GameProps {
   mode: GameMode;
@@ -108,7 +115,9 @@ export const Game: React.FC<GameProps> = ({ mode, onlineConfig, botDifficulty = 
     return null;
   };
 
-  const syncResult = async (newGame: Chess, res: GameResult) => {
+  // `moveData` is the move that just ended the game, if any. Without it the
+  // `lastMove` state from the previous render would be written instead.
+  const syncResult = async (newGame: Chess, res: GameResult, moveData?: MoveData) => {
     if (mode === 'online' && onlineConfig?.gameId && db) {
       const gameRefDoc = doc(db, 'artifacts', APP_ID, 'public', 'data', 'games', onlineConfig.gameId);
       await updateDoc(gameRefDoc, {
@@ -118,24 +127,32 @@ export const Game: React.FC<GameProps> = ({ mode, onlineConfig, botDifficulty = 
         status: 'finished',
         result: res,
         drawOffer: null,
-        lastMove: lastMove ?? null,
+        lastMove: moveData ?? lastMove ?? null,
       });
     }
   };
 
-  const endGame = (res: GameResult, newGame: Chess = game, syncOnline = true) => {
+  const endGame = (
+    res: GameResult,
+    newGame: Chess = game,
+    syncOnline = true,
+    moveData?: MoveData
+  ) => {
     clearResultTimeout();
     setResult(res);
+    resultRef.current = res;
     setShowResultModal(false);
     resultTimeoutRef.current = window.setTimeout(() => setShowResultModal(true), 1000);
     if (syncOnline) {
-      syncResult(newGame, res);
+      syncResult(newGame, res, moveData).catch((err) => console.error('Result sync failed', err));
     }
   };
 
-  const updateGameState = (newGame: Chess = game, syncOnline = true) => {
+  /** Refreshes board state; returns true if the game just ended. */
+  const updateGameState = (newGame: Chess = game, syncOnline = true, moveData?: MoveData) => {
     setBoard(newGame.board());
     setTurn(newGame.turn());
+    setCheckSquare(newGame.inCheck() ? findKing(newGame, newGame.turn()) : null);
 
     if (newGame.isGameOver()) {
       let res: GameResult = {};
@@ -150,76 +167,63 @@ export const Game: React.FC<GameProps> = ({ mode, onlineConfig, botDifficulty = 
         res = { draw: true, reason: 'Repetition' };
       } else if (newGame.isInsufficientMaterial()) {
         res = { draw: true, reason: 'Insufficient Material' };
+      } else if (newGame.isDrawByFiftyMoves()) {
+        res = { draw: true, reason: 'Fifty-move rule' };
       } else {
         res = { draw: true, reason: 'Draw' };
       }
 
-      endGame(res, newGame, syncOnline);
-    } else {
-      if (newGame.inCheck()) {
-        const kingPos = findKing(newGame, newGame.turn());
-        setCheckSquare(kingPos);
-      } else {
-        setCheckSquare(null);
-      }
+      endGame(res, newGame, syncOnline, moveData);
+      return true;
     }
+    return false;
   };
 
-  // Online game sync
-  useEffect(() => {
-    if (mode === 'online' && onlineConfig?.gameId && db) {
-      const gameDocRef = doc(
-        db,
-        'artifacts',
-        APP_ID,
-        'public',
-        'data',
-        'games',
-        onlineConfig.gameId
-      );
-
-      unsubscribeRef.current = onSnapshot(
-        gameDocRef,
-        (docSnap) => {
-          if (docSnap.exists()) {
-            const data = docSnap.data();
-            if (onlineConfig.playerColor === 'w' && data.black && data.status === 'active') {
-              setIsOnlineWaiting(false);
-            }
-            if (data.status === 'finished' && data.result && !resultRef.current) {
-              endGame(data.result, gameRef.current, false);
-            }
-            const offer = (data.drawOffer || null) as DrawOffer | null;
-            setDrawOffer(offer);
-            if (
-              offer &&
-              offer.from !== onlineConfig.playerColor &&
-              !resultRef.current &&
-              !promotionPending
-            ) {
-              setConfirmAction('accept-draw');
-            }
-            const remoteFen = data.fen;
-            if (remoteFen && remoteFen !== gameRef.current.fen()) {
-              const remoteGame = new Chess(remoteFen);
-              gameRef.current = remoteGame;
-              setGame(remoteGame);
-              setLastMove(data.lastMove);
-              playMoveSound();
-              updateGameState(remoteGame, false);
-            }
-          }
-        },
-        (err) => console.error('Sync error', err)
-      );
+  // Reads the latest state each time, so the Firestore listener never sees
+  // values captured when it was first subscribed.
+  const onRemoteSnapshot = useEffectEvent((data: GameData) => {
+    if (!onlineConfig) return;
+    if (onlineConfig.playerColor === 'w' && data.black && data.status === 'active') {
+      setIsOnlineWaiting(false);
     }
+    const offer = data.drawOffer ?? null;
+    setDrawOffer(offer);
+    if (offer && offer.from !== onlineConfig.playerColor && !resultRef.current && !promotionPending) {
+      setConfirmAction('accept-draw');
+    }
+    const remoteFen = data.fen;
+    if (remoteFen && remoteFen !== gameRef.current.fen()) {
+      const remoteGame = new Chess(remoteFen);
+      gameRef.current = remoteGame;
+      setGame(remoteGame);
+      setLastMove(data.lastMove);
+      playMoveSound();
+      updateGameState(remoteGame, false);
+    }
+    if (data.status === 'finished' && data.result && !resultRef.current) {
+      endGame(data.result, gameRef.current, false);
+    }
+  });
+
+  // Online game sync
+  const onlineGameId = mode === 'online' ? onlineConfig?.gameId : undefined;
+  useEffect(() => {
+    if (!onlineGameId || !db) return;
+    const gameDocRef = doc(db, 'artifacts', APP_ID, 'public', 'data', 'games', onlineGameId);
+    unsubscribeRef.current = onSnapshot(
+      gameDocRef,
+      (docSnap) => {
+        if (docSnap.exists()) onRemoteSnapshot(docSnap.data() as GameData);
+      },
+      (err) => console.error('Sync error', err)
+    );
     return () => {
       if (unsubscribeRef.current) {
         unsubscribeRef.current();
         unsubscribeRef.current = null;
       }
     };
-  }, [mode, onlineConfig?.gameId]);
+  }, [onlineGameId]);
 
   const syncMove = async (newGame: Chess, moveData: MoveData) => {
     if (mode === 'online' && onlineConfig?.gameId && db) {
@@ -233,21 +237,46 @@ export const Game: React.FC<GameProps> = ({ mode, onlineConfig, botDifficulty = 
     }
   };
 
-  // Bot logic
+  // Bot logic: the search runs in a Web Worker so the UI never freezes.
+  const botRef = useRef<BotClient | null>(null);
   useEffect(() => {
-    if (mode === 'bot' && turn === 'b' && !result && !promotionPending) {
-      const timer = setTimeout(() => {
-        const move = getBestBotMove(game, botDifficulty);
-        if (move) {
-          game.move(move);
-          setLastMove({ from: move.from as SquareName, to: move.to as SquareName });
-          playMoveSound();
-          updateGameState();
-        }
-      }, 500);
-      return () => clearTimeout(timer);
-    }
-  }, [turn, result, promotionPending, mode, botDifficulty]);
+    if (mode !== 'bot') return;
+    const bot = new BotClient();
+    botRef.current = bot;
+    return () => {
+      bot.dispose();
+      botRef.current = null;
+    };
+  }, [mode]);
+
+  const applyBotMove = useEffectEvent((move: MoveData, expectedPly: number) => {
+    // Ignore answers for a position that no longer exists (reset, game over).
+    if (resultRef.current || game.history().length !== expectedPly) return;
+    const played = game.move(move);
+    const moveData: MoveData = { from: played.from, to: played.to, promotion: played.promotion };
+    setLastMove(moveData);
+    playMoveSound();
+    updateGameState(game, true, moveData);
+  });
+
+  useEffect(() => {
+    const bot = botRef.current;
+    if (mode !== 'bot' || turn !== 'b' || result || promotionPending || !bot) return;
+    const history = game.history();
+    const startedAt = Date.now();
+    let cancelled = false;
+    let timer: number | undefined;
+    bot.requestMove(history, botDifficulty).then((move) => {
+      if (cancelled || !move) return;
+      const wait = Math.max(0, MIN_BOT_DELAY_MS - (Date.now() - startedAt));
+      timer = window.setTimeout(() => applyBotMove(move, history.length), wait);
+    });
+    return () => {
+      cancelled = true;
+      bot.cancel();
+      window.clearTimeout(timer);
+    };
+  }, [turn, result, promotionPending, mode, botDifficulty, game]);
 
   const onSquareClick = (square: SquareName) => {
     if (result || promotionPending) return;
@@ -270,8 +299,8 @@ export const Game: React.FC<GameProps> = ({ mode, onlineConfig, botDifficulty = 
       playMoveSound();
       setSelectedSquare(null);
       setPossibleMoves([]);
-      updateGameState();
-      syncMove(game, moveData);
+      // A game-ending move is written once, together with the result.
+      if (!updateGameState(game, true, moveData)) syncMove(game, moveData);
       return;
     }
 
@@ -307,8 +336,7 @@ export const Game: React.FC<GameProps> = ({ mode, onlineConfig, botDifficulty = 
     setPromotionPending(null);
     setSelectedSquare(null);
     setPossibleMoves([]);
-    updateGameState();
-    syncMove(game, moveData);
+    if (!updateGameState(game, true, moveData)) syncMove(game, moveData);
   };
 
   const resetGame = async () => {
@@ -323,6 +351,7 @@ export const Game: React.FC<GameProps> = ({ mode, onlineConfig, botDifficulty = 
     setTurn('w');
     clearResultTimeout();
     setResult(null);
+    resultRef.current = null;
     setShowResultModal(false);
     setLastMove(null);
     setCheckSquare(null);
@@ -348,7 +377,7 @@ export const Game: React.FC<GameProps> = ({ mode, onlineConfig, botDifficulty = 
       onlineConfig.gameId
     );
     await updateDoc(gameDocRef, {
-      drawOffer: { from: onlineConfig.playerColor, createdAt: Date.now() },
+      drawOffer: { from: onlineConfig.playerColor, createdAt: now() },
     });
   };
 
@@ -441,19 +470,23 @@ export const Game: React.FC<GameProps> = ({ mode, onlineConfig, botDifficulty = 
   const hasIncomingDrawOffer =
     mode === 'online' && drawOffer?.from && drawOffer?.from !== onlineConfig?.playerColor;
 
+  const expireDrawOffer = useEffectEvent(() => {
+    if (confirmAction === 'accept-draw') setConfirmAction(null);
+    if (resultRef.current) {
+      // The game already ended; the result write cleared the offer.
+      setDrawOffer(null);
+      return;
+    }
+    clearDrawOffer().catch((err) => console.error('Clearing draw offer failed', err));
+  });
+
   useEffect(() => {
     clearDrawOfferTimeout();
     if (mode !== 'online' || !drawOffer) return;
     const ttlMs = 60000;
     const expiresAt = drawOffer.createdAt + ttlMs;
-    const remaining = expiresAt - Date.now();
-    if (remaining <= 0) {
-      clearDrawOffer();
-      return;
-    }
-    drawOfferTimeoutRef.current = window.setTimeout(() => {
-      clearDrawOffer();
-    }, remaining);
+    const remaining = Math.max(0, expiresAt - Date.now());
+    drawOfferTimeoutRef.current = window.setTimeout(expireDrawOffer, remaining);
   }, [mode, drawOffer]);
 
   if (isOnlineWaiting && onlineConfig) {
