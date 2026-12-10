@@ -43,10 +43,19 @@ interface GameProps {
   mode: GameMode;
   onlineConfig?: OnlineConfig;
   botDifficulty?: BotDifficulty;
+  /** The human's colour in a bot game. */
+  playerColor?: PieceColor;
   onExit: () => void;
 }
 
-export const Game: React.FC<GameProps> = ({ mode, onlineConfig, botDifficulty = 1, onExit }) => {
+export const Game: React.FC<GameProps> = ({
+  mode,
+  onlineConfig,
+  botDifficulty = 1,
+  playerColor = 'w',
+  onExit,
+}) => {
+  const botColor: PieceColor = playerColor === 'w' ? 'b' : 'w';
   const [game, setGame] = useState(new Chess());
   const [themeId, setThemeId] = useState(loadBoardThemeId);
   const gameRef = useRef(game);
@@ -99,7 +108,7 @@ export const Game: React.FC<GameProps> = ({ mode, onlineConfig, botDifficulty = 
   }, []);
 
   const isPlayerTurn = () => {
-    if (mode === 'bot' && turn === 'b') return false;
+    if (mode === 'bot' && turn === botColor) return false;
     if (mode === 'online') {
       if (isOnlineWaiting) return false;
       if (turn !== onlineConfig?.playerColor) return false;
@@ -266,7 +275,7 @@ export const Game: React.FC<GameProps> = ({ mode, onlineConfig, botDifficulty = 
 
   useEffect(() => {
     const bot = botRef.current;
-    if (mode !== 'bot' || turn !== 'b' || result || promotionPending || !bot) return;
+    if (mode !== 'bot' || turn !== botColor || result || promotionPending || !bot) return;
     const history = game.history();
     const startedAt = Date.now();
     let cancelled = false;
@@ -281,7 +290,7 @@ export const Game: React.FC<GameProps> = ({ mode, onlineConfig, botDifficulty = 
       bot.cancel();
       window.clearTimeout(timer);
     };
-  }, [turn, result, promotionPending, mode, botDifficulty, game]);
+  }, [turn, result, promotionPending, mode, botDifficulty, botColor, game]);
 
   const canInteract = () => !result && !promotionPending && isPlayerTurn();
   const isOwnPiece = (square: SquareName) => game.get(square)?.color === turn;
@@ -421,7 +430,7 @@ export const Game: React.FC<GameProps> = ({ mode, onlineConfig, botDifficulty = 
 
   const resignGame = () => {
     const resigningColor =
-      mode === 'online' ? onlineConfig?.playerColor : mode === 'bot' ? 'w' : turn;
+      mode === 'online' ? onlineConfig?.playerColor : mode === 'bot' ? playerColor : turn;
     if (!resigningColor) return;
     const winner = resigningColor === 'w' ? 'b' : 'w';
     endGame({ winner, reason: 'Resignation' });
@@ -455,19 +464,20 @@ export const Game: React.FC<GameProps> = ({ mode, onlineConfig, botDifficulty = 
     Object.entries(currentCounts[c]).reduce((sum, [type, n]) => sum + values[type] * n, 0);
   const whiteLead = materialOf('w') - materialOf('b');
 
-  const isFlipped = mode === 'online' && onlineConfig?.playerColor === 'b';
+  const isFlipped =
+    (mode === 'online' && onlineConfig?.playerColor === 'b') || (mode === 'bot' && playerColor === 'b');
   const moveHistory = game.history();
 
   const difficultyName = botDifficulty === 1 ? 'Easy' : botDifficulty === 2 ? 'Medium' : 'Hard';
   const playerName = (c: PieceColor) => {
-    if (mode === 'bot') return c === 'b' ? `Bot · ${difficultyName}` : 'You';
+    if (mode === 'bot') return c === botColor ? `Bot · ${difficultyName}` : 'You';
     if (mode === 'online') return c === onlineConfig?.playerColor ? 'You' : 'Opponent';
     return c === 'w' ? 'White' : 'Black';
   };
   const playerStatus = (c: PieceColor) => {
     if (result || turn !== c) return undefined;
     if (checkSquare) return 'Check!';
-    if (mode === 'bot' && c === 'b') return 'Thinking…';
+    if (mode === 'bot' && c === botColor) return 'Thinking…';
     if (playerName(c) === 'You') return 'Your move';
     if (mode === 'pvp') return 'To move';
     return undefined;
@@ -476,7 +486,7 @@ export const Game: React.FC<GameProps> = ({ mode, onlineConfig, botDifficulty = 
     <PlayerCard
       name={playerName(c)}
       color={c}
-      isBot={mode === 'bot' && c === 'b'}
+      isBot={mode === 'bot' && c === botColor}
       captured={lost[c === 'w' ? 'b' : 'w']}
       lead={c === 'w' ? whiteLead : -whiteLead}
       isActive={!result && turn === c}
@@ -605,7 +615,7 @@ export const Game: React.FC<GameProps> = ({ mode, onlineConfig, botDifficulty = 
                 </button>
                 <button
                   onClick={resetGame}
-                  className="px-3 py-1.5 text-xs font-bold text-white bg-blue-600 hover:bg-blue-500 rounded-lg flex items-center gap-1 transition-colors"
+                  className="px-3 py-1.5 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-500 rounded-lg flex items-center gap-1 transition-colors"
                 >
                   <RotateCcw size={14} /> {mode === 'online' ? 'Leave' : 'New Game'}
                 </button>

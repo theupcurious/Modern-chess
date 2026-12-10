@@ -156,7 +156,7 @@ export const OnlineMenu: React.FC<OnlineMenuProps> = ({ onBack, onStartGame }) =
           <button
             onClick={handleCreate}
             disabled={creating || joining}
-            className="w-full py-4 bg-blue-600 hover:bg-blue-500 rounded-xl font-bold text-white shadow-lg flex items-center justify-center gap-2 disabled:opacity-50"
+            className="w-full py-4 bg-emerald-600 hover:bg-emerald-500 rounded-xl font-bold text-white shadow-lg flex items-center justify-center gap-2 disabled:opacity-50"
           >
             {creating ? (
               'Creating...'
@@ -181,7 +181,7 @@ export const OnlineMenu: React.FC<OnlineMenuProps> = ({ onBack, onStartGame }) =
                 setGameIdInput(e.target.value.toUpperCase());
                 setError('');
               }}
-              className="flex-1 bg-zinc-800 border-2 border-zinc-700 rounded-xl px-4 text-center font-mono text-xl tracking-widest text-white focus:border-blue-500 outline-none uppercase placeholder:text-zinc-600"
+              className="flex-1 bg-zinc-800 border-2 border-zinc-700 rounded-xl px-4 text-center font-mono text-xl tracking-widest text-white focus:border-emerald-500 outline-none uppercase placeholder:text-zinc-600"
               maxLength={6}
             />
             <button

@@ -49,4 +49,10 @@ export type ViewState = 'home' | 'online-menu' | 'game-pvp' | 'game-bot' | 'game
 
 export type BotDifficulty = 1 | 2 | 3;
 
+export interface BotConfig {
+  difficulty: BotDifficulty;
+  /** The human's colour. */
+  playerColor: PieceColor;
+}
+
 export type { Chess, Square, PieceSymbol, Color };

@@ -5,12 +5,12 @@ import { OnlineMenu } from './components/views/OnlineMenu';
 import { Game } from './components/views/Game';
 import { PieceDefs } from './components/pieces/Piece';
 import { auth, initAuth, isFirebaseConfigured } from './config/firebase';
-import type { ViewState, OnlineConfig, BotDifficulty } from './types';
+import type { ViewState, OnlineConfig, BotConfig } from './types';
 
 function App() {
   const [view, setView] = useState<ViewState>('home');
   const [onlineConfig, setOnlineConfig] = useState<OnlineConfig | null>(null);
-  const [botDifficulty, setBotDifficulty] = useState<BotDifficulty>(1);
+  const [botConfig, setBotConfig] = useState<BotConfig>({ difficulty: 1, playerColor: 'w' });
 
   useEffect(() => {
     // Sign in anonymously up front so the online menu can create or join games.
@@ -19,20 +19,14 @@ function App() {
     }
   }, []);
 
-  const startGame = (mode: string, config?: { difficulty?: BotDifficulty } | OnlineConfig) => {
-    if (mode === 'online' && config && 'gameId' in config) {
-      setOnlineConfig(config);
-      setView('game-online');
-      return;
-    }
-    if (mode === 'bot' && config && 'difficulty' in config && config.difficulty) {
-      setBotDifficulty(config.difficulty);
-    }
-    if (mode === 'online-menu') {
-      setView('online-menu');
-    } else {
-      setView(`game-${mode}` as ViewState);
-    }
+  const startOnlineGame = (_mode: 'online', config: OnlineConfig) => {
+    setOnlineConfig(config);
+    setView('game-online');
+  };
+
+  const startBotGame = (config: BotConfig) => {
+    setBotConfig(config);
+    setView('game-bot');
   };
 
   return (
@@ -40,17 +34,24 @@ function App() {
       <PieceDefs />
       {view === 'home' && (
         <HomeView
-          onStartGame={startGame}
+          onPlayBot={startBotGame}
+          onPassAndPlay={() => setView('game-pvp')}
+          onPlayOnline={() => setView('online-menu')}
           onRules={() => setView('rules')}
           isOnlineEnabled={isFirebaseConfigured}
         />
       )}
       {view === 'online-menu' && (
-        <OnlineMenu onBack={() => setView('home')} onStartGame={startGame} />
+        <OnlineMenu onBack={() => setView('home')} onStartGame={startOnlineGame} />
       )}
       {view === 'game-pvp' && <Game mode="pvp" onExit={() => setView('home')} />}
       {view === 'game-bot' && (
-        <Game mode="bot" botDifficulty={botDifficulty} onExit={() => setView('home')} />
+        <Game
+          mode="bot"
+          botDifficulty={botConfig.difficulty}
+          playerColor={botConfig.playerColor}
+          onExit={() => setView('home')}
+        />
       )}
       {view === 'game-online' && onlineConfig && (
         <Game mode="online" onlineConfig={onlineConfig} onExit={() => setView('home')} />

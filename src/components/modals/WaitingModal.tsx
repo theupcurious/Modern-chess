@@ -14,7 +14,7 @@ export const WaitingModal: React.FC<WaitingModalProps> = ({ gameId, onCancel }) 
   return (
     <div className="absolute inset-0 z-40 bg-zinc-900 flex flex-col items-center justify-center p-6 text-center">
       <div className="animate-pulse-slow mb-8">
-        <div className="w-20 h-20 bg-blue-500/20 rounded-full flex items-center justify-center text-blue-400 mx-auto">
+        <div className="w-20 h-20 bg-emerald-500/20 rounded-full flex items-center justify-center text-emerald-400 mx-auto">
           <Globe size={40} />
         </div>
       </div>
