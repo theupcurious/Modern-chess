@@ -1,39 +1,31 @@
 import React from 'react';
 import type { PieceType, PieceColor } from '../../types';
 
-const WhiteGradient = () => (
-  <defs>
-    <linearGradient id="whiteGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stopColor="#ffffff" />
-      <stop offset="50%" stopColor="#f5f0e8" />
-      <stop offset="100%" stopColor="#e8dfd0" />
-    </linearGradient>
-    <linearGradient id="whiteShadow" x1="0%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stopColor="#ffffff" stopOpacity="0.5" />
-      <stop offset="100%" stopColor="#c8b898" stopOpacity="0.3" />
-    </linearGradient>
-  </defs>
-);
-
-const BlackGradient = () => (
-  <defs>
-    <linearGradient id="blackGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stopColor="#4a4a4a" />
-      <stop offset="50%" stopColor="#2a2a2a" />
-      <stop offset="100%" stopColor="#1a1a1a" />
-    </linearGradient>
-    <linearGradient id="blackSheen" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stopColor="#666" stopOpacity="0.4" />
-      <stop offset="100%" stopColor="#111" stopOpacity="0" />
-    </linearGradient>
-  </defs>
+/**
+ * Gradients shared by every piece. Rendered once per page by <PieceDefs />,
+ * so the ids stay unique (one copy inside each piece made them duplicates).
+ */
+export const PieceDefs: React.FC = () => (
+  <svg width="0" height="0" aria-hidden="true" style={{ position: 'absolute' }}>
+    <defs>
+      <linearGradient id="whiteGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stopColor="#ffffff" />
+        <stop offset="50%" stopColor="#f5f0e8" />
+        <stop offset="100%" stopColor="#e2d6c2" />
+      </linearGradient>
+      <linearGradient id="blackGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stopColor="#5a5a5e" />
+        <stop offset="45%" stopColor="#2c2c30" />
+        <stop offset="100%" stopColor="#141416" />
+      </linearGradient>
+    </defs>
+  </svg>
 );
 
 const PIECES: Record<PieceColor, Record<PieceType, React.ReactNode>> = {
   w: {
     k: (
       <g>
-        <WhiteGradient />
         <g
           fill="none"
           fillRule="evenodd"
@@ -59,7 +51,6 @@ const PIECES: Record<PieceColor, Record<PieceType, React.ReactNode>> = {
     ),
     q: (
       <g>
-        <WhiteGradient />
         <g
           fill="url(#whiteGrad)"
           fillRule="evenodd"
@@ -82,7 +73,6 @@ const PIECES: Record<PieceColor, Record<PieceType, React.ReactNode>> = {
     ),
     r: (
       <g>
-        <WhiteGradient />
         <g
           fill="url(#whiteGrad)"
           fillRule="evenodd"
@@ -103,7 +93,6 @@ const PIECES: Record<PieceColor, Record<PieceType, React.ReactNode>> = {
     ),
     b: (
       <g>
-        <WhiteGradient />
         <g
           fill="none"
           fillRule="evenodd"
@@ -123,7 +112,6 @@ const PIECES: Record<PieceColor, Record<PieceType, React.ReactNode>> = {
     ),
     n: (
       <g>
-        <WhiteGradient />
         <g
           fill="none"
           fillRule="evenodd"
@@ -155,7 +143,6 @@ const PIECES: Record<PieceColor, Record<PieceType, React.ReactNode>> = {
     ),
     p: (
       <g>
-        <WhiteGradient />
         <g
           fill="url(#whiteGrad)"
           fillRule="evenodd"
@@ -175,7 +162,6 @@ const PIECES: Record<PieceColor, Record<PieceType, React.ReactNode>> = {
   b: {
     k: (
       <g>
-        <BlackGradient />
         <g
           fill="none"
           fillRule="evenodd"
@@ -201,7 +187,6 @@ const PIECES: Record<PieceColor, Record<PieceType, React.ReactNode>> = {
     ),
     q: (
       <g>
-        <BlackGradient />
         <g
           fill="url(#blackGrad)"
           fillRule="evenodd"
@@ -220,7 +205,6 @@ const PIECES: Record<PieceColor, Record<PieceType, React.ReactNode>> = {
     ),
     r: (
       <g>
-        <BlackGradient />
         <g
           fill="url(#blackGrad)"
           fillRule="evenodd"
@@ -245,7 +229,6 @@ const PIECES: Record<PieceColor, Record<PieceType, React.ReactNode>> = {
     ),
     b: (
       <g>
-        <BlackGradient />
         <g
           fill="none"
           fillRule="evenodd"
@@ -265,7 +248,6 @@ const PIECES: Record<PieceColor, Record<PieceType, React.ReactNode>> = {
     ),
     n: (
       <g>
-        <BlackGradient />
         <g
           fill="none"
           fillRule="evenodd"
@@ -297,7 +279,6 @@ const PIECES: Record<PieceColor, Record<PieceType, React.ReactNode>> = {
     ),
     p: (
       <g>
-        <BlackGradient />
         <g
           fill="url(#blackGrad)"
           fillRule="evenodd"
@@ -322,7 +303,7 @@ interface PieceProps {
 }
 
 export const Piece: React.FC<PieceProps> = ({ type, color }) => (
-  <svg viewBox="0 0 45 45" className="w-full h-full drop-shadow-lg">
+  <svg viewBox="0 0 45 45" className="w-full h-full" aria-hidden="true">
     {PIECES[color][type]}
   </svg>
 );

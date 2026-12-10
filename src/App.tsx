@@ -3,6 +3,7 @@ import { HomeView } from './components/views/HomeView';
 import { RulesView } from './components/views/RulesView';
 import { OnlineMenu } from './components/views/OnlineMenu';
 import { Game } from './components/views/Game';
+import { PieceDefs } from './components/pieces/Piece';
 import { auth, initAuth, isFirebaseConfigured } from './config/firebase';
 import type { ViewState, OnlineConfig, BotDifficulty } from './types';
 
@@ -36,6 +37,7 @@ function App() {
 
   return (
     <>
+      <PieceDefs />
       {view === 'home' && (
         <HomeView
           onStartGame={startGame}

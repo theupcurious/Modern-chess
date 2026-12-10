@@ -1,7 +1,11 @@
 import React, { useState, useEffect, useEffectEvent, useRef } from 'react';
 import { Chess, type Move } from 'chess.js';
-import { ChevronLeft, RotateCcw, Bot, User } from '../icons/Icons';
-import { Piece } from '../pieces/Piece';
+import { ChevronLeft, RotateCcw } from '../icons/Icons';
+import { Board, type MoveTarget } from '../board/Board';
+import { PlayerCard } from '../game/PlayerCard';
+import { MoveList } from '../game/MoveList';
+import { ThemePicker } from '../game/ThemePicker';
+import { getBoardTheme, loadBoardThemeId, saveBoardThemeId } from '../../theme/boardThemes';
 import { PromotionModal } from '../modals/PromotionModal';
 import { GameOverModal } from '../modals/GameOverModal';
 import { ConfirmModal } from '../modals/ConfirmModal';
@@ -44,6 +48,7 @@ interface GameProps {
 
 export const Game: React.FC<GameProps> = ({ mode, onlineConfig, botDifficulty = 1, onExit }) => {
   const [game, setGame] = useState(new Chess());
+  const [themeId, setThemeId] = useState(loadBoardThemeId);
   const gameRef = useRef(game);
   const [board, setBoard] = useState(game.board());
   const [turn, setTurn] = useState<PieceColor>('w');
@@ -278,45 +283,53 @@ export const Game: React.FC<GameProps> = ({ mode, onlineConfig, botDifficulty = 
     };
   }, [turn, result, promotionPending, mode, botDifficulty, game]);
 
-  const onSquareClick = (square: SquareName) => {
-    if (result || promotionPending) return;
-    if (!isPlayerTurn()) return;
+  const canInteract = () => !result && !promotionPending && isPlayerTurn();
+  const isOwnPiece = (square: SquareName) => game.get(square)?.color === turn;
 
-    const moveAttempt = possibleMoves.find((m) => m.to === square);
-
-    if (moveAttempt) {
-      if (
-        moveAttempt.piece === 'p' &&
-        ((moveAttempt.color === 'w' && square[1] === '8') ||
-          (moveAttempt.color === 'b' && square[1] === '1'))
-      ) {
-        setPromotionPending({ from: selectedSquare!, to: square });
-        return;
-      }
-      game.move({ from: selectedSquare!, to: square });
-      const moveData: MoveData = { from: selectedSquare!, to: square };
-      setLastMove(moveData);
-      playMoveSound();
-      setSelectedSquare(null);
-      setPossibleMoves([]);
-      // A game-ending move is written once, together with the result.
-      if (!updateGameState(game, true, moveData)) syncMove(game, moveData);
-      return;
-    }
-
-    const piece = game.get(square);
-    if (piece && piece.color === turn) {
-      if (selectedSquare === square) {
-        setSelectedSquare(null);
-        setPossibleMoves([]);
-      } else {
-        setSelectedSquare(square);
-        setPossibleMoves(game.moves({ square, verbose: true }));
-      }
-      return;
-    }
+  const clearSelection = () => {
     setSelectedSquare(null);
     setPossibleMoves([]);
+  };
+
+  const selectSquare = (square: SquareName) => {
+    setSelectedSquare(square);
+    setPossibleMoves(game.moves({ square, verbose: true }));
+  };
+
+  /** Plays from→to if legal (asking for a promotion piece when needed). */
+  const tryMove = (from: SquareName, to: SquareName): boolean => {
+    const legal = game.moves({ square: from, verbose: true }).find((m) => m.to === to);
+    if (!legal) return false;
+    if (legal.promotion) {
+      setPromotionPending({ from, to });
+      return true;
+    }
+    game.move({ from, to });
+    const moveData: MoveData = { from, to };
+    setLastMove(moveData);
+    playMoveSound();
+    clearSelection();
+    // A game-ending move is written once, together with the result.
+    if (!updateGameState(game, true, moveData)) syncMove(game, moveData);
+    return true;
+  };
+
+  const onSquareClick = (square: SquareName) => {
+    if (!canInteract()) return;
+    if (selectedSquare && tryMove(selectedSquare, square)) return;
+    if (isOwnPiece(square) && selectedSquare !== square) {
+      selectSquare(square);
+      return;
+    }
+    clearSelection();
+  };
+
+  const onDragStart = (square: SquareName) => {
+    if (canInteract() && isOwnPiece(square)) selectSquare(square);
+  };
+
+  const onDrop = (from: SquareName, to: SquareName) => {
+    if (canInteract()) tryMove(from, to);
   };
 
   const handlePromotion = (pieceType: PieceType) => {
@@ -418,10 +431,7 @@ export const Game: React.FC<GameProps> = ({ mode, onlineConfig, botDifficulty = 
     endGame({ draw: true, reason: 'Draw by agreement' });
   };
 
-  const getBoardSquareColor = (row: number, col: number) =>
-    (row + col) % 2 === 0 ? 'bg-board-light' : 'bg-board-dark';
-
-  // Calculate captured pieces
+  // Captured pieces and material balance.
   const startCounts: Record<string, number> = { p: 8, n: 2, b: 2, r: 2, q: 1 };
   const currentCounts: Record<PieceColor, Record<string, number>> = {
     w: { p: 0, n: 0, b: 0, r: 0, q: 0 },
@@ -429,41 +439,56 @@ export const Game: React.FC<GameProps> = ({ mode, onlineConfig, botDifficulty = 
   };
   board.forEach((row) =>
     row.forEach((p) => {
-      if (p) currentCounts[p.color][p.type]++;
+      if (p && p.type !== 'k') currentCounts[p.color][p.type]++;
     })
   );
-  const whiteLost: PieceType[] = [];
-  const blackLost: PieceType[] = [];
+  const lost: Record<PieceColor, PieceType[]> = { w: [], b: [] };
   (['w', 'b'] as PieceColor[]).forEach((c) =>
     Object.keys(startCounts).forEach((type) => {
-      for (let i = 0; i < startCounts[type] - currentCounts[c][type as PieceType]; i++) {
-        (c === 'w' ? whiteLost : blackLost).push(type as PieceType);
+      for (let i = 0; i < startCounts[type] - currentCounts[c][type]; i++) {
+        lost[c].push(type as PieceType);
       }
     })
   );
-
   const values: Record<string, number> = { p: 1, n: 3, b: 3, r: 5, q: 9 };
-  let wScore = 0;
-  let bScore = 0;
-  whiteLost.forEach((p) => (bScore += values[p]));
-  blackLost.forEach((p) => (wScore += values[p]));
-  const score =
-    wScore === bScore
-      ? null
-      : wScore > bScore
-        ? { leader: 'w' as PieceColor, diff: wScore - bScore }
-        : { leader: 'b' as PieceColor, diff: bScore - wScore };
+  const materialOf = (c: PieceColor) =>
+    Object.entries(currentCounts[c]).reduce((sum, [type, n]) => sum + values[type] * n, 0);
+  const whiteLead = materialOf('w') - materialOf('b');
 
   const isFlipped = mode === 'online' && onlineConfig?.playerColor === 'b';
   const moveHistory = game.history();
-  const moveRows = [];
-  for (let i = 0; i < moveHistory.length; i += 2) {
-    moveRows.push({
-      move: i / 2 + 1,
-      white: moveHistory[i],
-      black: moveHistory[i + 1],
-    });
-  }
+
+  const difficultyName = botDifficulty === 1 ? 'Easy' : botDifficulty === 2 ? 'Medium' : 'Hard';
+  const playerName = (c: PieceColor) => {
+    if (mode === 'bot') return c === 'b' ? `Bot · ${difficultyName}` : 'You';
+    if (mode === 'online') return c === onlineConfig?.playerColor ? 'You' : 'Opponent';
+    return c === 'w' ? 'White' : 'Black';
+  };
+  const playerStatus = (c: PieceColor) => {
+    if (result || turn !== c) return undefined;
+    if (checkSquare) return 'Check!';
+    if (mode === 'bot' && c === 'b') return 'Thinking…';
+    if (playerName(c) === 'You') return 'Your move';
+    if (mode === 'pvp') return 'To move';
+    return undefined;
+  };
+  const renderPlayer = (c: PieceColor, className: string) => (
+    <PlayerCard
+      name={playerName(c)}
+      color={c}
+      isBot={mode === 'bot' && c === 'b'}
+      captured={lost[c === 'w' ? 'b' : 'w']}
+      lead={c === 'w' ? whiteLead : -whiteLead}
+      isActive={!result && turn === c}
+      status={playerStatus(c)}
+      className={className}
+    />
+  );
+  const topColor: PieceColor = isFlipped ? 'w' : 'b';
+  const bottomColor: PieceColor = isFlipped ? 'b' : 'w';
+
+  const targets: MoveTarget[] = possibleMoves.map((m) => ({ square: m.to, capture: !!m.captured }));
+  const theme = getBoardTheme(themeId);
 
   const hasOutgoingDrawOffer =
     mode === 'online' && drawOffer?.from === onlineConfig?.playerColor;
@@ -493,245 +518,134 @@ export const Game: React.FC<GameProps> = ({ mode, onlineConfig, botDifficulty = 
     return <WaitingModal gameId={onlineConfig.gameId} onCancel={onExit} />;
   }
 
-  const renderSquare = (r: number, c: number) => {
-    const actualR = isFlipped ? 7 - r : r;
-    const actualC = isFlipped ? 7 - c : c;
-
-    const piece = board[actualR][actualC];
-    const squareName = (String.fromCharCode(97 + actualC) + (8 - actualR)) as SquareName;
-    const isSelected = selectedSquare === squareName;
-    const isLastMoveFrom = lastMove?.from === squareName;
-    const isLastMoveTo = lastMove?.to === squareName;
-    const isMoveOption = possibleMoves.find((m) => m.to === squareName);
-    const isCheck = checkSquare === squareName;
-    const isCapture = isMoveOption && piece;
-    const isDark = (actualR + actualC) % 2 !== 0;
-
-    return (
-      <div
-        key={squareName}
-        onClick={() => onSquareClick(squareName)}
-        className={`relative flex items-center justify-center ${getBoardSquareColor(actualR, actualC)} ${isSelected ? '!bg-board-selected' : ''} ${(isLastMoveFrom || isLastMoveTo) && !isSelected ? 'highlight-last-move' : ''} cursor-pointer select-none`}
-      >
-        {actualC === (isFlipped ? 7 : 0) && (
-          <span
-            className={`absolute top-0.5 left-1 text-[0.65rem] font-bold leading-none ${isDark ? 'text-board-light/70' : 'text-board-dark/70'}`}
-          >
-            {8 - actualR}
-          </span>
-        )}
-        {actualR === (isFlipped ? 0 : 7) && (
-          <span
-            className={`absolute bottom-0.5 right-1 text-[0.65rem] font-bold leading-none ${isDark ? 'text-board-light/70' : 'text-board-dark/70'}`}
-          >
-            {String.fromCharCode(97 + actualC)}
-          </span>
-        )}
-        {isCheck && (
-          <div className="absolute inset-0 rounded-full bg-red-500/50 shadow-[0_0_15px_red] z-0"></div>
-        )}
-        {piece && (
-          <div className="w-[85%] h-[85%] z-10">
-            <Piece type={piece.type} color={piece.color} />
-          </div>
-        )}
-        {isMoveOption && !isCapture && (
-          <div className="absolute w-[26%] h-[26%] bg-black/20 rounded-full z-20"></div>
-        )}
-        {isCapture && (
-          <div className="absolute inset-[6%] border-[5px] border-black/20 rounded-full z-20"></div>
-        )}
-      </div>
-    );
-  };
+  const drawDisabled =
+    !!result || !!promotionPending || isOnlineWaiting || (mode === 'online' && hasOutgoingDrawOffer);
+  const resignDisabled = !!result || !!promotionPending || isOnlineWaiting;
 
   return (
-    <div className="flex flex-col h-screen max-w-lg mx-auto bg-zinc-900">
-      <header className="flex items-center justify-between px-4 py-3 bg-zinc-900/95 border-b border-zinc-800/50">
-        <button
-          onClick={onExit}
-          className="p-2 text-zinc-500 hover:text-white rounded-lg hover:bg-zinc-800 transition-colors"
-        >
-          <ChevronLeft size={22} />
-        </button>
-        <div className="flex items-center gap-2.5">
-          <div
-            className={`w-2.5 h-2.5 rounded-full transition-all ${turn === 'w' ? 'bg-white shadow-[0_0_8px_rgba(255,255,255,0.6)]' : 'bg-zinc-700'}`}
-          ></div>
-          <span className="font-bold text-sm text-zinc-300 tracking-wide">{turn === 'w' ? 'White' : 'Black'}'s Turn</span>
-          <div
-            className={`w-2.5 h-2.5 rounded-full transition-all ${turn === 'b' ? 'bg-zinc-300 shadow-[0_0_8px_rgba(200,200,200,0.4)]' : 'bg-zinc-700'}`}
-          ></div>
-        </div>
-        <button
-          onClick={resetGame}
-          className="p-2 text-zinc-500 hover:text-white rounded-lg hover:bg-zinc-800 transition-colors"
-        >
-          <RotateCcw size={18} />
-        </button>
-      </header>
-
-      <div className="flex items-center justify-between px-4 py-2.5">
-        <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-full bg-zinc-800 flex items-center justify-center border border-zinc-700/50">
-            {mode === 'bot' ? (
-              <Bot size={18} className="text-zinc-500" />
-            ) : (
-              <User size={18} className="text-zinc-500" />
-            )}
+    <div className="relative flex flex-col h-[100dvh] bg-zinc-900 overflow-hidden">
+      <header className="shrink-0 border-b border-zinc-800/60">
+        <div className="max-w-6xl mx-auto flex items-center justify-between px-3 py-2">
+          <button
+            onClick={onExit}
+            aria-label="Back to menu"
+            className="p-2 text-zinc-500 hover:text-white rounded-lg hover:bg-zinc-800 transition-colors"
+          >
+            <ChevronLeft size={22} />
+          </button>
+          <div className="flex items-center gap-2.5">
+            <div
+              className={`w-2.5 h-2.5 rounded-full transition-all ${turn === 'w' ? 'bg-white shadow-[0_0_8px_rgba(255,255,255,0.6)]' : 'bg-zinc-700'}`}
+            ></div>
+            <span className="font-bold text-sm text-zinc-300 tracking-wide">
+              {result ? 'Game Over' : `${turn === 'w' ? 'White' : 'Black'} to move`}
+            </span>
+            <div
+              className={`w-2.5 h-2.5 rounded-full transition-all ${turn === 'b' ? 'bg-zinc-300 shadow-[0_0_8px_rgba(200,200,200,0.4)]' : 'bg-zinc-700'}`}
+            ></div>
           </div>
-          <div>
-            <div className="text-sm font-semibold text-zinc-300">
-              {mode === 'bot'
-                ? botDifficulty === 1
-                  ? 'Bot (Easy)'
-                  : botDifficulty === 2
-                    ? 'Bot (Medium)'
-                    : 'Bot (Hard)'
-                : mode === 'online'
-                  ? 'Opponent'
-                  : 'Black'}
-            </div>
-            <div className="flex h-4 items-center gap-0.5">
-              {(isFlipped ? blackLost : whiteLost).map((p, i) => (
-                <div key={i} className="w-4 h-4 opacity-70">
-                  <Piece type={p} color="w" />
-                </div>
-              ))}
-              {score && score.leader === (isFlipped ? 'w' : 'b') && (
-                <span className="text-[11px] text-emerald-400 font-bold ml-1">+{score.diff}</span>
-              )}
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div className="w-full px-2 sm:px-4 aspect-square">
-        <div className="w-full h-full board-frame rounded-xl p-1.5 relative">
-          <div className="grid grid-cols-8 grid-rows-8 w-full h-full rounded-sm overflow-hidden">
-            {Array(8)
-              .fill(null)
-              .map((_, r) =>
-                Array(8)
-                  .fill(null)
-                  .map((_, c) => renderSquare(r, c))
-              )}
-          </div>
-
-        </div>
-      </div>
-
-      {result && !showResultModal && (
-        <div className="mx-4 mt-2 bg-zinc-800 border border-zinc-700/60 rounded-xl p-3 flex items-center justify-between shadow-lg">
-          <div className="text-sm font-bold text-white pl-2">
-            {result.winner
-              ? result.winner === 'w'
-                ? 'White Wins'
-                : 'Black Wins'
-              : 'Game Drawn'}
-          </div>
-          <div className="flex gap-2">
-            <button
-              onClick={() => setShowResultModal(true)}
-              className="px-3 py-1.5 text-xs font-bold text-zinc-300 hover:text-white bg-zinc-700 hover:bg-zinc-600 rounded-lg transition-colors"
-            >
-              Results
-            </button>
+          <div className="flex items-center">
+            <ThemePicker
+              value={themeId}
+              onChange={(id) => {
+                setThemeId(id);
+                saveBoardThemeId(id);
+              }}
+            />
             <button
               onClick={resetGame}
-              className="px-3 py-1.5 text-xs font-bold text-white bg-blue-600 hover:bg-blue-500 rounded-lg flex items-center gap-1 transition-colors"
+              aria-label={mode === 'online' ? 'Leave game' : 'New game'}
+              className="p-2 text-zinc-500 hover:text-white rounded-lg hover:bg-zinc-800 transition-colors"
             >
-              <RotateCcw size={14} /> New Game
+              <RotateCcw size={18} />
             </button>
           </div>
         </div>
-      )}
+      </header>
 
-      <div className="px-4 py-3">
-        <div className="bg-zinc-800/80 border border-zinc-700/60 rounded-xl overflow-hidden">
-          <div className="flex items-center justify-between px-4 py-2.5 bg-zinc-800">
-            <span className="text-xs font-bold text-zinc-400 uppercase tracking-wider">
-              Moves
-            </span>
-            <div className="flex items-center gap-2">
-              <button
-                onClick={() =>
-                  setConfirmAction(hasIncomingDrawOffer ? 'accept-draw' : 'offer-draw')
-                }
-                disabled={
-                  !!result ||
-                  !!promotionPending ||
-                  isOnlineWaiting ||
-                  (mode === 'online' && hasOutgoingDrawOffer)
-                }
-                className="px-3 py-1 text-[11px] font-bold text-zinc-300 bg-zinc-700/80 hover:bg-zinc-600 rounded-lg disabled:opacity-30 transition-colors"
-              >
-                {hasOutgoingDrawOffer ? 'Draw Offered' : hasIncomingDrawOffer ? 'Respond to Draw' : 'Offer Draw'}
-              </button>
-              <button
-                onClick={() => setConfirmAction('resign')}
-                disabled={!!result || !!promotionPending || isOnlineWaiting}
-                className="px-3 py-1 text-[11px] font-bold text-red-300 bg-red-900/30 hover:bg-red-900/50 rounded-lg disabled:opacity-30 transition-colors"
-              >
-                Resign
-              </button>
-            </div>
+      {/* On desktop, cap the width so the board and side panel stay together:
+          board ≈ 100dvh − header − padding, plus the gap, panel and padding. */}
+      <main className="flex-1 min-h-0 w-full max-w-6xl lg:max-w-[min(72rem,calc(100dvh+290px))] mx-auto flex flex-col justify-center lg:justify-start lg:flex-row lg:gap-6 lg:p-6">
+        <section className="board-fit shrink-0 lg:flex-1 lg:min-h-0 flex items-center justify-center px-2 pt-2 sm:px-4 lg:p-0">
+          <div className="board-column flex flex-col gap-2">
+            {renderPlayer(topColor, 'lg:hidden')}
+            <Board
+              board={board}
+              theme={theme}
+              flipped={isFlipped}
+              interactive={canInteract()}
+              canDrag={(sq) => canInteract() && isOwnPiece(sq)}
+              selectedSquare={selectedSquare}
+              targets={targets}
+              lastMove={lastMove}
+              checkSquare={checkSquare}
+              onSquareClick={onSquareClick}
+              onDragStart={onDragStart}
+              onDrop={onDrop}
+            />
+            {renderPlayer(bottomColor, 'lg:hidden')}
           </div>
-          {(hasOutgoingDrawOffer || hasIncomingDrawOffer) && (
-            <div className="px-4 py-2 text-xs font-semibold text-amber-300 bg-amber-500/10 border-t border-amber-500/20">
-              {hasOutgoingDrawOffer
-                ? 'Draw offer sent. Expires in 1 minute.'
-                : 'Opponent offered a draw. Respond within 1 minute.'}
+        </section>
+
+        <aside className="shrink-0 flex flex-col gap-2 px-2 pb-2 pt-2 sm:px-4 lg:w-80 lg:p-0 lg:pt-0">
+          {renderPlayer(topColor, 'hidden lg:flex')}
+
+          {result && !showResultModal && (
+            <div className="bg-zinc-800 border border-zinc-700/60 rounded-xl p-2.5 flex items-center justify-between">
+              <div className="text-sm font-bold text-white pl-2">
+                {result.winner ? `${result.winner === 'w' ? 'White' : 'Black'} wins` : 'Game drawn'}
+                {result.reason && <span className="ml-2 text-xs font-medium text-zinc-400">{result.reason}</span>}
+              </div>
+              <div className="flex gap-2">
+                <button
+                  onClick={() => setShowResultModal(true)}
+                  className="px-3 py-1.5 text-xs font-bold text-zinc-300 hover:text-white bg-zinc-700 hover:bg-zinc-600 rounded-lg transition-colors"
+                >
+                  Results
+                </button>
+                <button
+                  onClick={resetGame}
+                  className="px-3 py-1.5 text-xs font-bold text-white bg-blue-600 hover:bg-blue-500 rounded-lg flex items-center gap-1 transition-colors"
+                >
+                  <RotateCcw size={14} /> {mode === 'online' ? 'Leave' : 'New Game'}
+                </button>
+              </div>
             </div>
           )}
-          <div className="max-h-36 overflow-auto scrollbar-hide">
-            {moveRows.length === 0 ? (
-              <div className="px-4 py-4 text-xs text-zinc-500 text-center">No moves yet.</div>
-            ) : (
-              <table className="w-full text-xs">
-                <tbody>
-                  {moveRows.map((row, i) => (
-                    <tr key={row.move} className={i % 2 === 0 ? 'bg-zinc-800/40' : 'bg-zinc-750/20'}>
-                      <td className="w-10 px-3 py-1.5 text-zinc-500 font-mono text-[11px]">{row.move}.</td>
-                      <td className="px-3 py-1.5 font-semibold text-zinc-200 font-mono">{row.white}</td>
-                      <td className="px-3 py-1.5 text-zinc-400 font-mono">{row.black || ''}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-          </div>
-        </div>
-      </div>
 
-      <div className="flex items-center justify-between px-4 py-2.5 mt-auto">
-        <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-full bg-zinc-800 flex items-center justify-center border border-zinc-700/50">
-            <User size={18} className="text-zinc-500" />
-          </div>
-          <div>
-            <div className="text-sm font-semibold text-zinc-300">You</div>
-            <div className="flex h-4 items-center gap-0.5">
-              {(isFlipped ? whiteLost : blackLost).map((p, i) => (
-                <div key={i} className="w-4 h-4 opacity-70">
-                  <Piece type={p} color="b" />
-                </div>
-              ))}
-              {score && score.leader === (isFlipped ? 'b' : 'w') && (
-                <span className="text-[11px] text-emerald-400 font-bold ml-1">+{score.diff}</span>
-              )}
+          <div className="lg:flex-1 lg:min-h-0 flex flex-col bg-zinc-800/70 border border-zinc-700/60 rounded-xl overflow-hidden">
+            <div className="flex items-center justify-between px-3 py-2 bg-zinc-800">
+              <span className="text-xs font-bold text-zinc-400 uppercase tracking-wider">Moves</span>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => setConfirmAction(hasIncomingDrawOffer ? 'accept-draw' : 'offer-draw')}
+                  disabled={drawDisabled}
+                  className="px-3 py-1 text-[11px] font-bold text-zinc-300 bg-zinc-700/80 hover:bg-zinc-600 rounded-lg disabled:opacity-30 transition-colors"
+                >
+                  {hasOutgoingDrawOffer ? 'Draw Offered' : hasIncomingDrawOffer ? 'Respond to Draw' : 'Offer Draw'}
+                </button>
+                <button
+                  onClick={() => setConfirmAction('resign')}
+                  disabled={resignDisabled}
+                  className="px-3 py-1 text-[11px] font-bold text-red-300 bg-red-900/30 hover:bg-red-900/50 rounded-lg disabled:opacity-30 transition-colors"
+                >
+                  Resign
+                </button>
+              </div>
             </div>
+            {(hasOutgoingDrawOffer || hasIncomingDrawOffer) && (
+              <div className="px-3 py-2 text-xs font-semibold text-amber-300 bg-amber-500/10 border-t border-amber-500/20">
+                {hasOutgoingDrawOffer
+                  ? 'Draw offer sent. Expires in 1 minute.'
+                  : 'Opponent offered a draw. Respond within 1 minute.'}
+              </div>
+            )}
+            <MoveList history={moveHistory} />
           </div>
-        </div>
-      </div>
 
-      <div className="bg-zinc-800/60 p-2 text-center text-[11px] text-zinc-500 h-8 flex items-center justify-center border-t border-zinc-800/80">
-        {result
-          ? result.winner
-            ? `${result.winner === 'w' ? 'White' : 'Black'} wins`
-            : result.reason || 'Draw'
-          : <span>Modern Chess <span className="text-zinc-600">by Upcurious</span></span>}
-      </div>
+          {renderPlayer(bottomColor, 'hidden lg:flex')}
+        </aside>
+      </main>
 
       {promotionPending && <PromotionModal color={turn} onPromote={handlePromotion} />}
       {confirmAction === 'offer-draw' && (
